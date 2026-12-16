@@ -187,7 +187,7 @@
                 <i class="fa-solid fa-circle-exclamation text-base"></i>
                 <span id="alert-empalmes-text">Atención: Existen profesores programados a la misma fecha y hora en materias diferentes.</span>
             </div>
-            <button onclick="filtrarEmpalmes()" class="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1 rounded">
+            <button id="btn-ver-empalmes" onclick="filtrarEmpalmes()" class="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1 rounded transition shadow-sm">
                 Ver empalmes
             </button>
         </div>
@@ -1189,15 +1189,126 @@ function doLogin() {
             document.getElementById('count-docentes-btn').innerText = stateDocentes.length;
         }
 
+        let soloEmpalmes = false;
+
+        function getEmpalmesInfo() {
+            const asignaciones = {};
+            stateMaterias.forEach(m => {
+                if (m.fecha && m.hora && m.rfc && m.rfc !== "SIN ASIGNAR") {
+                    const key1 = m.fecha + "_" + m.hora + "_" + m.rfc;
+                    if (!asignaciones[key1]) asignaciones[key1] = [];
+                    asignaciones[key1].push({ mat: m, slot: 'H.1' });
+                }
+                if (m.fecha2 && m.hora2 && m.rfc2 && m.rfc2 !== "SIN ASIGNAR") {
+                    const key2 = m.fecha2 + "_" + m.hora2 + "_" + m.rfc2;
+                    if (!asignaciones[key2]) asignaciones[key2] = [];
+                    asignaciones[key2].push({ mat: m, slot: 'H.2' });
+                }
+            });
+
+            const empalmeIds = new Set();
+            const conflictosPorId = {};
+            const slotConflictos = {};
+            let empalmesCountGlobal = 0;
+            let empalmesCountUsuario = 0;
+
+            const isRestricted = currentUser && currentUser.carrera !== "TODAS";
+
+            Object.values(asignaciones).forEach(entries => {
+                if (entries.length > 1) {
+                    const extra = entries.length - 1;
+                    empalmesCountGlobal += extra;
+
+                    const involvesUser = !isRestricted || entries.some(e => e.mat.jefatura === currentUser.carrera);
+                    if (involvesUser) {
+                        empalmesCountUsuario += extra;
+                    }
+
+                    entries.forEach((entry, idx) => {
+                        const m = entry.mat;
+                        empalmeIds.add(m.id);
+                        if (!conflictosPorId[m.id]) conflictosPorId[m.id] = [];
+                        if (!slotConflictos[m.id]) slotConflictos[m.id] = { h1: false, h2: false };
+                        if (entry.slot === 'H.1') slotConflictos[m.id].h1 = true;
+                        if (entry.slot === 'H.2') slotConflictos[m.id].h2 = true;
+
+                        const others = entries
+                            .filter((_, oIdx) => oIdx !== idx)
+                            .map(o => `${o.mat.clave} (${o.mat.jefatura}${o.slot === 'H.2' ? ' - H.2' : ''})`);
+                        const msg = `${entry.slot} choca con: ${others.join(', ')}`;
+                        if (!conflictosPorId[m.id].includes(msg)) {
+                            conflictosPorId[m.id].push(msg);
+                        }
+                    });
+                }
+            });
+
+            return {
+                empalmeIds,
+                conflictosPorId,
+                slotConflictos,
+                empalmesCount: isRestricted ? empalmesCountUsuario : empalmesCountGlobal
+            };
+        }
+
+        function filtrarEmpalmes() {
+            soloEmpalmes = !soloEmpalmes;
+            const btn = document.getElementById('btn-ver-empalmes');
+
+            if (soloEmpalmes) {
+                if (!currentUser || currentUser.carrera === "TODAS") {
+                    const selJef = document.getElementById('filter-jefatura');
+                    if (selJef) selJef.value = "TODAS";
+                }
+                const selPlan = document.getElementById('filter-plan');
+                if (selPlan) selPlan.value = "TODOS";
+                const selPer = document.getElementById('filter-periodo');
+                if (selPer) selPer.value = "TODOS";
+                const search = document.getElementById('search-materia');
+                if (search) search.value = "";
+
+                if (btn) {
+                    btn.innerText = "Mostrar todas";
+                    btn.className = "text-xs bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1 rounded transition shadow-sm";
+                }
+            } else {
+                if (btn) {
+                    btn.innerText = "Ver empalmes";
+                    btn.className = "text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1 rounded transition shadow-sm";
+                }
+            }
+
+            aplicarFiltros();
+
+            if (soloEmpalmes) {
+                const tabla = document.getElementById('tabla-cuerpo');
+                if (tabla) tabla.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
         function aplicarFiltros() {
             const jefaturaVal = document.getElementById('filter-jefatura').value;
             const planVal = document.getElementById('filter-plan').value;
             const periodoVal = document.getElementById('filter-periodo').value;
             const searchVal = document.getElementById('search-materia').value.toLowerCase().trim();
+            const empalmesInfo = getEmpalmesInfo();
+
+            if (soloEmpalmes && empalmesInfo.empalmesCount === 0) {
+                soloEmpalmes = false;
+                const btn = document.getElementById('btn-ver-empalmes');
+                if (btn) {
+                    btn.innerText = "Ver empalmes";
+                    btn.className = "text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1 rounded transition shadow-sm";
+                }
+            }
 
             let filtradas = stateMaterias.filter(m => {
                 if (currentUser && currentUser.carrera !== "TODAS") {
                     if (m.jefatura !== currentUser.carrera) return false;
+                }
+
+                if (soloEmpalmes) {
+                    return empalmesInfo.empalmeIds.has(m.id);
                 }
 
                 if (jefaturaVal !== "TODAS" && m.jefatura !== jefaturaVal) return false;
@@ -1205,7 +1316,6 @@ function doLogin() {
                 if (periodoVal !== "TODOS" && String(m.noPeriodo) !== periodoVal) return false;
 
                 if (searchVal) {
-                    // Búsqueda inteligente: si es clave exacta o número de materia exacto, o subcadena en descripción
                     let claveMatch = m.clave.toLowerCase() === searchVal;
                     let numMatMatch = String(m.numMateria).toLowerCase() === searchVal;
                     let descMatch = m.descripcion.toLowerCase().includes(searchVal);
@@ -1215,28 +1325,40 @@ function doLogin() {
                 return true;
             });
 
-            renderTabla(filtradas);
-            actualizarMetricas(filtradas);
+            renderTabla(filtradas, empalmesInfo);
+            actualizarMetricas(filtradas, empalmesInfo);
         }
 
-        function renderTabla(lista) {
+        function renderTabla(lista, empalmesInfo) {
+            const info = empalmesInfo || getEmpalmesInfo();
             const tbody = document.getElementById('tabla-cuerpo');
             tbody.innerHTML = '';
             document.getElementById('rows-shown').innerText = lista.length;
             document.getElementById('visible-count').innerText = lista.length;
 
             if (lista.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="text-center p-6 text-slate-400 font-semibold">No se encontraron materias con los filtros seleccionados.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center p-6 text-slate-400 font-semibold">' +
+                    (soloEmpalmes ? 'No hay empalmes de docentes en su jefatura.' : 'No se encontraron materias con los filtros seleccionados.') +
+                    '</td></tr>';
                 return;
             }
 
             lista.forEach((m, idx) => {
+                const tieneEmpalme = info.empalmeIds.has(m.id);
+                const conflictos = info.conflictosPorId[m.id] || [];
+                const slotConf = info.slotConflictos[m.id] || { h1: false, h2: false };
+
                 const tr = document.createElement('tr');
-                tr.className = "hover:bg-slate-50 transition border-b border-slate-200";
+                tr.className = tieneEmpalme
+                    ? "bg-rose-50/80 hover:bg-rose-100/70 transition border-b border-rose-200"
+                    : "hover:bg-slate-50 transition border-b border-slate-200";
 
                 let estadoColor = "bg-amber-100 text-amber-800";
                 let estadoText = "Pendiente";
-                if ((m.fecha && m.hora && m.rfc && m.rfc !== "SIN ASIGNAR") || (m.fecha2 && m.hora2 && m.rfc2 && m.rfc2 !== "SIN ASIGNAR")) {
+                if (tieneEmpalme) {
+                    estadoColor = "bg-rose-600 text-white";
+                    estadoText = "Empalme";
+                } else if ((m.fecha && m.hora && m.rfc && m.rfc !== "SIN ASIGNAR") || (m.fecha2 && m.hora2 && m.rfc2 && m.rfc2 !== "SIN ASIGNAR")) {
                     estadoColor = "bg-emerald-100 text-emerald-800";
                     estadoText = "Completo";
                 } else if (m.fecha || m.hora || (m.rfc && m.rfc !== "SIN ASIGNAR") || m.fecha2 || m.hora2 || (m.rfc2 && m.rfc2 !== "SIN ASIGNAR")) {
@@ -1244,25 +1366,36 @@ function doLogin() {
                     estadoText = "Parcial";
                 }
 
+                const conflictoHtml = tieneEmpalme
+                    ? `<div class="mt-1 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 rounded px-1.5 py-0.5"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${conflictos.join(' | ')}</div>`
+                    : '';
+
+                const h1BoxClass = slotConf.h1
+                    ? "flex items-center gap-1.5 bg-rose-100/80 p-1.5 rounded border border-rose-400"
+                    : "flex items-center gap-1.5 bg-slate-50 p-1.5 rounded border border-slate-200";
+                const h2BoxClass = slotConf.h2
+                    ? "flex items-center gap-1.5 bg-rose-100/80 p-1.5 rounded border border-rose-400"
+                    : "flex items-center gap-1.5 bg-slate-50 p-1.5 rounded border border-slate-200";
+
                 tr.innerHTML = `
                     <td class="p-2.5 text-center font-bold text-slate-500">${idx + 1}</td>
                     <td class="p-2.5 text-center font-mono font-bold text-ipn-guinda">${m.clave}</td>
                     <td class="p-2.5 text-center font-semibold text-slate-600">${m.plan}</td>
-                    <td class="p-2.5 font-medium text-slate-900">${m.descripcion} ${m.turno ? `<span class="bg-blue-100 text-blue-800 text-[9px] px-1.5 py-0.5 rounded font-bold ml-1">${m.turno}</span>` : ``}<br><span class="text-[10px] text-slate-500">${m.jefatura}</span></td>
+                    <td class="p-2.5 font-medium text-slate-900">${m.descripcion} ${m.turno ? `<span class="bg-blue-100 text-blue-800 text-[9px] px-1.5 py-0.5 rounded font-bold ml-1">${m.turno}</span>` : ``}<br><span class="text-[10px] text-slate-500">${m.jefatura}</span>${conflictoHtml}</td>
                     <td class="p-2.5 text-center font-bold">${m.noPeriodo}º</td>
                     <td class="p-2.5 space-y-1">
                         <!-- Horario 1 -->
-                        <div class="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded border border-slate-200">
+                        <div class="${h1BoxClass}">
                             <span class="text-[10px] font-bold text-slate-500 w-12">H.1:</span>
                             <input type="date" value="${m.fecha || ''}" onchange="actualizarDato(${m.id}, 'fecha', this.value)" class="text-[11px] border border-slate-300 rounded p-1 focus:ring-1 focus:ring-ipn-guinda">
-                            ${getHourSelectHTML(m.hora, `actualizarDato(${m.id}, \'hora\', this.value)`)}
+                            ${getHourSelectHTML(m.hora, `actualizarDato(${m.id}, 'hora', this.value)`)}
                             <input type="text" list="docentes-datalist" value="${getDocenteDisplay(m.rfc)}" placeholder="Profesor / RFC" onchange="actualizarDocente(${m.id}, 'rfc', this.value)" class="flex-1 text-[11px] border border-slate-300 rounded p-1 uppercase focus:ring-1 focus:ring-ipn-guinda font-mono">
                         </div>
                         <!-- Horario 2 (Opcional) -->
-                        <div class="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded border border-slate-200">
+                        <div class="${h2BoxClass}">
                             <span class="text-[10px] font-bold text-slate-500 w-12">H.2:</span>
                             <input type="date" value="${m.fecha2 || ''}" onchange="actualizarDato(${m.id}, 'fecha2', this.value)" class="text-[11px] border border-slate-300 rounded p-1 focus:ring-1 focus:ring-ipn-guinda">
-                            ${getHourSelectHTML(m.hora2, `actualizarDato(${m.id}, \'hora2\', this.value)`)}
+                            ${getHourSelectHTML(m.hora2, `actualizarDato(${m.id}, 'hora2', this.value)`)}
                             <input type="text" list="docentes-datalist" value="${getDocenteDisplay(m.rfc2)}" placeholder="Profesor / RFC 2" onchange="actualizarDocente(${m.id}, 'rfc2', this.value)" class="flex-1 text-[11px] border border-slate-300 rounded p-1 uppercase focus:ring-1 focus:ring-ipn-guinda font-mono">
                         </div>
                     </td>
@@ -1309,26 +1442,23 @@ function doLogin() {
             actualizarDato(id, campoRfc, rfcCode.toUpperCase());
         }
 
-        function actualizarMetricas(lista) {
-            const total = stateMaterias.length;
-            let programadas = 0;
-            let empalmesCount = 0;
+        function actualizarMetricas(lista, empalmesInfo) {
+            const info = empalmesInfo || getEmpalmesInfo();
+            const isRestricted = currentUser && currentUser.carrera !== "TODAS";
+            const baseList = isRestricted
+                ? stateMaterias.filter(m => m.jefatura === currentUser.carrera)
+                : stateMaterias;
 
-            let asignaciones = {};
-            stateMaterias.forEach(m => {
-                if (m.fecha && m.hora && m.rfc && m.rfc !== "SIN ASIGNAR") {
+            const total = baseList.length;
+            let programadas = 0;
+
+            baseList.forEach(m => {
+                if ((m.fecha && m.hora && m.rfc && m.rfc !== "SIN ASIGNAR") || (m.fecha2 && m.hora2 && m.rfc2 && m.rfc2 !== "SIN ASIGNAR")) {
                     programadas++;
-                    const key1 = m.fecha + "_" + m.hora + "_" + m.rfc;
-                    asignaciones[key1] = (asignaciones[key1] || 0) + 1;
-                    if (asignaciones[key1] > 1) empalmesCount++;
-                }
-                if (m.fecha2 && m.hora2 && m.rfc2 && m.rfc2 !== "SIN ASIGNAR") {
-                    programadas++;
-                    const key2 = m.fecha2 + "_" + m.hora2 + "_" + m.rfc2;
-                    asignaciones[key2] = (asignaciones[key2] || 0) + 1;
-                    if (asignaciones[key2] > 1) empalmesCount++;
                 }
             });
+
+            const empalmesCount = info.empalmesCount;
 
             document.getElementById('stat-total').innerText = total;
             document.getElementById('stat-programadas').innerText = programadas;
