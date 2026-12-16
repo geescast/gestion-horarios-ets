@@ -281,7 +281,7 @@
                         <i class="fa-solid fa-trash-can"></i>
                         <span>Quitar Filtradas</span>
                     </button>
-                    <button onclick="restablecerMateriasOficiales()" title="Restaura la oferta oficial" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-1.5 rounded border border-slate-300 transition flex items-center gap-1">
+                    <button id="btn-restablecer-materias" onclick="restablecerMateriasOficiales()" title="Restaura la oferta oficial (Solo Admin)" class="hidden text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-1.5 rounded border border-slate-300 transition flex items-center gap-1">
                         <i class="fa-solid fa-rotate-left"></i>
                         <span>Restablecer Listado Oficial</span>
                     </button>
@@ -352,6 +352,7 @@
                             <option value="ADMINISTRACIÓN Y DESARROLLO EMPRESARIAL">ADMINISTRACIÓN Y DESARROLLO EMPRESARIAL</option>
                             <option value="LICENCIATURA EN NEGOCIOS DIGITALES">LICENCIATURA EN NEGOCIOS DIGITALES</option>
                             <option value="LICENCIATURA EN MERCADOTECNIA DIGITAL">LICENCIATURA EN MERCADOTECNIA DIGITAL</option>
+                            <option value="FORMACIÓN BÁSICA">FORMACIÓN BÁSICA</option>
                         </select>
                     </div>
 
@@ -416,7 +417,7 @@
                         <i class="fa-solid fa-address-card text-ipn-guinda"></i>
                         <span>Registrar Nuevo Docente Manualmente:</span>
                     </span>
-                    <button onclick="restablecerDocentesOficiales()" class="text-xs bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold px-3 py-1 rounded border border-rose-200 transition flex items-center gap-1.5">
+                    <button id="btn-restablecer-docentes" onclick="restablecerDocentesOficiales()" class="hidden text-xs bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold px-3 py-1 rounded border border-rose-200 transition flex items-center gap-1.5">
                         <i class="fa-solid fa-rotate-left"></i>
                         <span>Restablecer Plantilla Docente</span>
                     </button>
@@ -521,32 +522,45 @@
             <!-- SCRIPT LOGIC -->
     <script>
         
+        function isAdminUser() {
+            return Boolean(currentUser && currentUser.user === 'admin');
+        }
+
+        function applyRolePermissions() {
+            const adminOnlyIds = ['btn-inscritos-pdf', 'btn-restablecer-materias', 'btn-restablecer-docentes', 'btn-limpiar-auditoria'];
+            const isAdmin = isAdminUser();
+            adminOnlyIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    if (isAdmin) el.classList.remove('hidden');
+                    else el.classList.add('hidden');
+                }
+            });
+        }
+
         function checkSession() {
             if (localStorage.getItem('ets_session_user')) {
                 const user = localStorage.getItem('ets_session_user');
                 const role = localStorage.getItem('ets_session_role');
-                // Let's deduce carrera properly for FBDI / jefatura_fbdi / etc.
-                let carrera = 'TODAS';
-                if (role && role.includes('Jefatura')) {
-                    carrera = role.replace('Jefatura ', '').toUpperCase();
+                const matched = (typeof VALID_USERS !== 'undefined') ? VALID_USERS.find(item => item.user === user) : null;
+                if (matched) {
+                    currentUser = { user: matched.user, role: matched.role, carrera: matched.carrera };
+                } else {
+                    let carrera = 'TODAS';
+                    if (role && role.includes('Jefatura')) {
+                        carrera = role.replace('Jefatura ', '').toUpperCase();
+                    }
+                    if (user === 'FBDI' || user === 'jefatura_fbdi') {
+                        carrera = 'FORMACIÓN BÁSICA';
+                    }
+                    currentUser = { user: user, role: role, carrera: carrera };
                 }
-                if (user === 'FBDI' || user === 'jefatura_fbdi') {
-                    carrera = 'FORMACIÓN BÁSICA';
-                }
-                currentUser = { user: user, role: role, carrera: carrera };
                 const overlay = document.getElementById('login-overlay');
                 if (overlay) overlay.classList.add('hidden');
                 const badge = document.getElementById('current-user-badge');
                 if (badge) badge.innerText = currentUser.role;
 
-                const btnPdf = document.getElementById('btn-inscritos-pdf');
-                if (btnPdf) {
-                    if (currentUser.user === 'admin') {
-                        btnPdf.classList.remove('hidden');
-                    } else {
-                        btnPdf.classList.add('hidden');
-                    }
-                }
+                applyRolePermissions();
                 initApp();
             }
         }
@@ -584,7 +598,7 @@
         let currentUser = null;
 
         // ==========================================
-        // CONFIGURACIÓN Y SINCRONIZACIÓN FIREBASE
+        // CONFIGURACIÓN Y SINCRONIZACIÓN FIREBASE (AISLADO POR JEFATURA)
         // ==========================================
         const firebaseConfig = {
             apiKey: "AIzaSyAVC7hDDqNl-GpDrwkmmUL1v5eJ5VKmVeU",
@@ -596,9 +610,52 @@
             measurementId: "G-0GVWFLPWX3"
         };
 
+        const OFFICIAL_JEFATURAS = [
+            "ADMINISTRACIÓN Y DESARROLLO EMPRESARIAL",
+            "CONTADOR PÚBLICO",
+            "FORMACIÓN BÁSICA",
+            "LICENCIATURA EN MERCADOTECNIA DIGITAL",
+            "LICENCIATURA EN NEGOCIOS DIGITALES",
+            "NEGOCIOS INTERNACIONALES",
+            "RELACIONES COMERCIALES"
+        ];
+
+        function stripAccentsUpper(str) {
+            return String(str || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .toUpperCase()
+                .replace(/\s+/g, ' ')
+                .trim();
+        }
+
+        function normalizeJefaturaName(str) {
+            const clean = stripAccentsUpper(str);
+            if (!clean) return '';
+            for (const off of OFFICIAL_JEFATURAS) {
+                if (stripAccentsUpper(off) === clean) return off;
+            }
+            if (clean.includes('CONTADOR')) return 'CONTADOR PÚBLICO';
+            if (clean.includes('RELACIONES COMERCIALES')) return 'RELACIONES COMERCIALES';
+            if (clean.includes('NEGOCIOS INTERNACIONALES')) return 'NEGOCIOS INTERNACIONALES';
+            if (clean.includes('ADMINISTRACION')) return 'ADMINISTRACIÓN Y DESARROLLO EMPRESARIAL';
+            if (clean.includes('NEGOCIOS DIGITALES')) return 'LICENCIATURA EN NEGOCIOS DIGITALES';
+            if (clean.includes('MERCADOTECNIA DIGITAL')) return 'LICENCIATURA EN MERCADOTECNIA DIGITAL';
+            if (clean.includes('FORMACION BASICA') || clean === 'FBDI') return 'FORMACIÓN BÁSICA';
+            return String(str || '').trim().toUpperCase();
+        }
+
+        function getJefaturaDocId(jef) {
+            return stripAccentsUpper(normalizeJefaturaName(jef) || 'SIN_JEFATURA')
+                .replace(/[^A-Z0-9]+/g, '_')
+                .replace(/^_+|_+$/g, '') || 'SIN_JEFATURA';
+        }
+
         let db = null;
         let cloudSyncInitialized = false;
         let cloudSaveTimer = null;
+        let cloudMateriasByJef = {};
+        let pendingJefaturasToSave = new Set();
+        let pendingDocentesSave = false;
         const CLOUD_CLIENT_ID = 'cli_' + Math.random().toString(36).slice(2) + '_' + Date.now();
 
         try {
@@ -630,26 +687,78 @@
             }
         }
 
-        function saveCloudMaterias() {
-            if (!db) return;
+        function groupMateriasByJefatura(list) {
+            const grouped = {};
+            (list || []).forEach(m => {
+                const jef = normalizeJefaturaName(m.jefatura) || 'SIN JEFATURA';
+                const docId = getJefaturaDocId(jef);
+                if (!grouped[docId]) grouped[docId] = { jefatura: jef, items: [] };
+                grouped[docId].items.push(m);
+            });
+            return grouped;
+        }
+
+        function saveCloudJefaturas(jefaturaList) {
+            if (!db) return Promise.resolve();
+            const targetSet = new Set();
+
+            if (currentUser && currentUser.carrera !== 'TODAS') {
+                // Candado de seguridad: una jefatura SOLO puede escribir su propio documento en Firestore
+                targetSet.add(normalizeJefaturaName(currentUser.carrera));
+            } else if (Array.isArray(jefaturaList) && jefaturaList.length > 0) {
+                jefaturaList.forEach(j => {
+                    const nj = normalizeJefaturaName(j);
+                    if (nj) targetSet.add(nj);
+                });
+            } else {
+                // Guardado global (solo para usuarios con acceso TODAS)
+                const allGrouped = groupMateriasByJefatura(stateMaterias);
+                Object.values(allGrouped).forEach(g => targetSet.add(g.jefatura));
+                Object.keys(cloudMateriasByJef).forEach(docId => {
+                    if (!allGrouped[docId]) {
+                        // Si se vació por completo una jefatura en admin, actualizar también ese doc
+                        targetSet.add(docId);
+                    }
+                });
+            }
+
+            if (targetSet.size === 0) return Promise.resolve();
+
             setCloudBadge('saving', 'Guardando...');
-            db.collection('ets_sistema').doc('materias').set({
-                json: JSON.stringify(stateMaterias),
-                updatedAt: new Date().toISOString(),
-                updatedBy: currentUser ? currentUser.user : 'sistema',
-                clientId: CLOUD_CLIENT_ID
-            }).then(() => {
+            const groupedNow = groupMateriasByJefatura(stateMaterias);
+            const promises = [];
+
+            targetSet.forEach(jefNameOrId => {
+                const docId = getJefaturaDocId(jefNameOrId);
+                const entry = groupedNow[docId];
+                const items = entry ? entry.items : [];
+                const displayJef = entry ? entry.jefatura : normalizeJefaturaName(jefNameOrId);
+                cloudMateriasByJef[docId] = items;
+
+                promises.push(
+                    db.collection('ets_materias_jefaturas').doc(docId).set({
+                        jefatura: displayJef,
+                        json: JSON.stringify(items),
+                        count: items.length,
+                        updatedAt: new Date().toISOString(),
+                        updatedBy: currentUser ? currentUser.user : 'sistema',
+                        clientId: CLOUD_CLIENT_ID
+                    })
+                );
+            });
+
+            return Promise.all(promises).then(() => {
                 setCloudBadge('ok', 'Sincronizado en la nube');
             }).catch(err => {
-                console.error("Error guardando materias en Firebase:", err);
+                console.error("Error guardando materias por jefatura en Firebase:", err);
                 setCloudBadge('error', err.code === 'permission-denied' ? 'Sin permiso en Firestore' : 'Error de sincronización');
             });
         }
 
         function saveCloudDocentes() {
-            if (!db) return;
+            if (!db) return Promise.resolve();
             setCloudBadge('saving', 'Guardando...');
-            db.collection('ets_sistema').doc('docentes').set({
+            return db.collection('ets_sistema').doc('docentes').set({
                 json: JSON.stringify(stateDocentes),
                 updatedAt: new Date().toISOString(),
                 updatedBy: currentUser ? currentUser.user : 'sistema',
@@ -674,14 +783,86 @@
             });
         }
 
-        function scheduleCloudSave() {
+        function scheduleCloudSave(affectedJefaturas, saveDocsFlag) {
             if (!db) return;
+            if (currentUser && currentUser.carrera !== 'TODAS') {
+                if (affectedJefaturas !== false) {
+                    pendingJefaturasToSave.add(normalizeJefaturaName(currentUser.carrera));
+                }
+            } else if (affectedJefaturas === 'ALL') {
+                const grouped = groupMateriasByJefatura(stateMaterias);
+                Object.values(grouped).forEach(g => pendingJefaturasToSave.add(g.jefatura));
+            } else if (Array.isArray(affectedJefaturas)) {
+                affectedJefaturas.forEach(j => { if (j) pendingJefaturasToSave.add(normalizeJefaturaName(j)); });
+            } else if (typeof affectedJefaturas === 'string' && affectedJefaturas) {
+                pendingJefaturasToSave.add(normalizeJefaturaName(affectedJefaturas));
+            } else if (affectedJefaturas !== false) {
+                const grouped = groupMateriasByJefatura(stateMaterias);
+                Object.values(grouped).forEach(g => pendingJefaturasToSave.add(g.jefatura));
+            }
+
+            if (saveDocsFlag) {
+                pendingDocentesSave = true;
+            }
+
             setCloudBadge('saving', 'Guardando...');
             if (cloudSaveTimer) clearTimeout(cloudSaveTimer);
             cloudSaveTimer = setTimeout(() => {
-                saveCloudMaterias();
-                saveCloudDocentes();
-            }, 400);
+                const jefsToPush = Array.from(pendingJefaturasToSave);
+                const pushDocs = pendingDocentesSave;
+                pendingJefaturasToSave.clear();
+                pendingDocentesSave = false;
+
+                if (jefsToPush.length > 0) {
+                    saveCloudJefaturas(jefsToPush);
+                }
+                if (pushDocs) {
+                    saveCloudDocentes();
+                }
+            }, 350);
+        }
+
+        function rebuildMateriasFromCloudMap() {
+            const combined = [];
+            const keys = Object.keys(cloudMateriasByJef).sort();
+            keys.forEach(k => {
+                const arr = cloudMateriasByJef[k];
+                if (Array.isArray(arr)) {
+                    arr.forEach(item => combined.push(item));
+                }
+            });
+            if (combined.length > 0) {
+                stateMaterias = combined;
+                localStorage.setItem('ets_version', 'v1331_2026');
+                localStorage.setItem('ets_materias_v1331', JSON.stringify(stateMaterias));
+                poblarSelectsFiltro();
+                aplicarFiltros();
+            }
+        }
+
+        function seedCloudJefaturasFromList(list) {
+            const grouped = groupMateriasByJefatura(list);
+            const promises = [];
+            Object.keys(grouped).forEach(docId => {
+                const g = grouped[docId];
+                cloudMateriasByJef[docId] = g.items;
+                promises.push(
+                    db.collection('ets_materias_jefaturas').doc(docId).set({
+                        jefatura: g.jefatura,
+                        json: JSON.stringify(g.items),
+                        count: g.items.length,
+                        updatedAt: new Date().toISOString(),
+                        updatedBy: currentUser ? currentUser.user : 'migracion',
+                        clientId: CLOUD_CLIENT_ID
+                    })
+                );
+            });
+            return Promise.all(promises).then(() => {
+                setCloudBadge('ok', 'Sincronizado en la nube');
+            }).catch(err => {
+                console.error("Error inicializando documentos por jefatura:", err);
+                setCloudBadge('error', err.code === 'permission-denied' ? 'Sin permiso en Firestore' : 'Error de sincronización');
+            });
         }
 
         function initCloudSync() {
@@ -693,33 +874,69 @@
             cloudSyncInitialized = true;
             setCloudBadge('loading', 'Sincronizando nube...');
 
-            // Escuchar cambios en Materias en tiempo real
-            db.collection('ets_sistema').doc('materias').onSnapshot((doc) => {
-                if (doc.exists && doc.data() && doc.data().json) {
-                    const data = doc.data();
-                    if (data.clientId === CLOUD_CLIENT_ID) {
-                        setCloudBadge('ok', 'Sincronizado en la nube');
-                        return;
-                    }
-                    try {
-                        const parsed = JSON.parse(data.json);
-                        if (Array.isArray(parsed) && parsed.length > 0) {
-                            stateMaterias = parsed;
-                            localStorage.setItem('ets_version', 'v1331_2026');
-                            localStorage.setItem('ets_materias_v1331', data.json);
-                            poblarSelectsFiltro();
-                            aplicarFiltros();
+            // Escuchar cambios por Jefatura en tiempo real (documentos aislados)
+            db.collection('ets_materias_jefaturas').onSnapshot((snapshot) => {
+                if (snapshot.empty) {
+                    // Verificar si existe el documento anterior ets_sistema/materias para migrarlo sin perder datos
+                    db.collection('ets_sistema').doc('materias').get().then((legacyDoc) => {
+                        if (legacyDoc.exists && legacyDoc.data() && legacyDoc.data().json) {
+                            try {
+                                const legacyArr = JSON.parse(legacyDoc.data().json);
+                                if (Array.isArray(legacyArr) && legacyArr.length > 0) {
+                                    stateMaterias = legacyArr;
+                                    seedCloudJefaturasFromList(legacyArr);
+                                    poblarSelectsFiltro();
+                                    aplicarFiltros();
+                                    return;
+                                }
+                            } catch (e) {
+                                console.error("Error migrando materias previas:", e);
+                            }
                         }
-                        setCloudBadge('ok', 'Sincronizado en la nube');
-                    } catch (e) {
-                        console.error("Error leyendo materias de Firebase:", e);
-                    }
-                } else {
-                    // Primera vez: subir datos actuales a Firebase
-                    if (stateMaterias && stateMaterias.length > 0) {
-                        saveCloudMaterias();
-                    }
+                        if (stateMaterias && stateMaterias.length > 0) {
+                            seedCloudJefaturasFromList(stateMaterias);
+                        }
+                    }).catch(() => {
+                        if (stateMaterias && stateMaterias.length > 0) {
+                            seedCloudJefaturasFromList(stateMaterias);
+                        }
+                    });
+                    return;
                 }
+
+                let hasExternalChange = false;
+                const changes = snapshot.docChanges();
+                if (changes.length === 0) {
+                    hasExternalChange = true;
+                } else {
+                    changes.forEach(change => {
+                        const data = change.doc.data();
+                        if (!data || data.clientId !== CLOUD_CLIENT_ID) {
+                            hasExternalChange = true;
+                        }
+                    });
+                }
+
+                const freshMap = {};
+                snapshot.docs.forEach(doc => {
+                    const data = doc.data();
+                    if (data && data.json) {
+                        try {
+                            const parsed = JSON.parse(data.json);
+                            if (Array.isArray(parsed)) {
+                                freshMap[doc.id] = parsed;
+                            }
+                        } catch (e) {
+                            console.error("Error leyendo jefatura " + doc.id + ":", e);
+                        }
+                    }
+                });
+                cloudMateriasByJef = freshMap;
+
+                if (hasExternalChange) {
+                    rebuildMateriasFromCloudMap();
+                }
+                setCloudBadge('ok', 'Sincronizado en la nube');
             }, (err) => {
                 console.error("Error listener materias Firebase:", err);
                 setCloudBadge('error', err.code === 'permission-denied' ? 'Sin permiso en Firestore' : 'Error de conexión');
@@ -811,14 +1028,7 @@ function doLogin() {
                 document.getElementById('login-overlay').classList.add('hidden');
                 document.getElementById('current-user-badge').innerText = currentUser.role;
                 
-                const btnPdf = document.getElementById('btn-inscritos-pdf');
-                if (btnPdf) {
-                    if (currentUser.user === 'admin') {
-                        btnPdf.classList.remove('hidden');
-                    } else {
-                        btnPdf.classList.add('hidden');
-                    }
-                }
+                applyRolePermissions();
 
                 err.classList.add('hidden');
                 initApp();
@@ -876,10 +1086,10 @@ function doLogin() {
             }
         }
 
-        function saveData() {
+        function saveData(affectedJefaturas, saveDocsFlag = false) {
             localStorage.setItem('ets_materias_v1331', JSON.stringify(stateMaterias));
             localStorage.setItem('ets_docentes_custom', JSON.stringify(stateDocentes));
-            scheduleCloudSave();
+            scheduleCloudSave(affectedJefaturas, saveDocsFlag);
         }
 
         function poblarSelectsFiltro() {
@@ -1085,7 +1295,7 @@ function doLogin() {
                         }
                     });
                 }
-                saveData();
+                saveData([mat.jefatura], false);
                 aplicarFiltros();
             }
         }
@@ -1145,6 +1355,7 @@ function doLogin() {
             const jefaturaVal = document.getElementById('filter-jefatura').value;
             const planVal = document.getElementById('filter-plan').value;
             const periodoVal = document.getElementById('filter-periodo').value;
+            const affected = new Set();
 
             stateMaterias.forEach(m => {
                 if (currentUser && currentUser.carrera !== "TODAS" && m.jefatura !== currentUser.carrera) return;
@@ -1154,9 +1365,10 @@ function doLogin() {
 
                 if (f) m.fecha = f;
                 if (h) m.hora = h;
+                affected.add(m.jefatura);
             });
 
-            saveData();
+            if (affected.size > 0) saveData(Array.from(affected), false);
             aplicarFiltros();
             alert("Programación en lote aplicada con éxito.");
         }
@@ -1164,6 +1376,7 @@ function doLogin() {
         function limpiarProgramacionLote() {
             if (!confirm("¿Desea limpiar los horarios de las materias filtradas?")) return;
             const jefaturaVal = document.getElementById('filter-jefatura').value;
+            const affected = new Set();
             stateMaterias.forEach(m => {
                 if (currentUser && currentUser.carrera !== "TODAS" && m.jefatura !== currentUser.carrera) return;
                 if (jefaturaVal !== "TODAS" && m.jefatura !== jefaturaVal) return;
@@ -1173,38 +1386,159 @@ function doLogin() {
                 m.fecha2 = "";
                 m.hora2 = "";
                 m.rfc2 = "";
+                affected.add(m.jefatura);
             });
-            saveData();
+            if (affected.size > 0) saveData(Array.from(affected), false);
             aplicarFiltros();
         }
 
         function eliminarMateriasFiltradas() {
             if (!confirm("¿Desea eliminar las materias visibles en el filtro actual?")) return;
             const jefaturaVal = document.getElementById('filter-jefatura').value;
+            const affected = new Set();
             stateMaterias = stateMaterias.filter(m => {
                 if (currentUser && currentUser.carrera !== "TODAS" && m.jefatura !== currentUser.carrera) return true;
-                if (jefaturaVal !== "TODAS" && m.jefatura === jefaturaVal) return false;
+                if (jefaturaVal !== "TODAS" && m.jefatura === jefaturaVal) {
+                    affected.add(m.jefatura);
+                    return false;
+                }
                 return true;
             });
-            saveData();
+            if (affected.size > 0) saveData(Array.from(affected), false);
             aplicarFiltros();
         }
 
         function eliminarMateria(id) {
+            const target = stateMaterias.find(x => x.id === id);
+            if (!target) return;
+            if (currentUser && currentUser.carrera !== "TODAS" && target.jefatura !== currentUser.carrera) {
+                alert("No tiene permiso para eliminar materias de otra jefatura.");
+                return;
+            }
             stateMaterias = stateMaterias.filter(x => x.id !== id);
-            saveData();
+            saveData([target.jefatura], false);
             aplicarFiltros();
         }
 
         function restablecerMateriasOficiales() {
+            if (!isAdminUser()) {
+                alert("Acción restringida únicamente al Administrador General.");
+                return;
+            }
             if (!confirm("¿Desea restablecer el listado oficial de materias? Esto actualizará los datos en la nube para todos los usuarios.")) return;
             stateMaterias = JSON.parse(JSON.stringify(MATERIAS_INICIALES));
-            saveData();
+            saveData('ALL', false);
             aplicarFiltros();
         }
 
+        function parseExcelDateOnly(val) {
+            if (val === null || val === undefined || val === '') return '';
+            if (typeof val === 'number' && !isNaN(val) && val >= 1) {
+                const parsed = XLSX.SSF.parse_date_code(val);
+                if (parsed && parsed.y && parsed.m && parsed.d) {
+                    return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+                }
+            }
+            const s = String(val).trim();
+            if (!s) return '';
+            let m = s.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+            if (m) {
+                return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+            }
+            m = s.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
+            if (m) {
+                let y = m[3].length === 2 ? ('20' + m[3]) : m[3];
+                return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+            }
+            return '';
+        }
+
+        function parseExcelTimeOnly(val) {
+            if (val === null || val === undefined || val === '') return '';
+            if (typeof val === 'number' && !isNaN(val)) {
+                const frac = val % 1;
+                if (frac > 0.00001) {
+                    const totalMins = Math.round(frac * 24 * 60);
+                    const hh = Math.floor(totalMins / 60) % 24;
+                    const mm = totalMins % 60;
+                    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+                }
+                return '';
+            }
+            const s = String(val).trim();
+            if (!s) return '';
+            const m = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?|am|pm)?/i);
+            if (m) {
+                let hh = parseInt(m[1], 10);
+                const mm = parseInt(m[2], 10);
+                const ampm = m[3] ? m[3].replace(/[^a-z]/gi, '').toLowerCase() : '';
+                if (ampm === 'pm' && hh < 12) hh += 12;
+                if (ampm === 'am' && hh === 12) hh = 0;
+                if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+                    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+                }
+            }
+            return '';
+        }
+
+        function parseExcelDateTimeCombined(val) {
+            if (val === null || val === undefined || val === '') return { fecha: '', hora: '' };
+            if (typeof val === 'number' && !isNaN(val)) {
+                if (val >= 1) {
+                    const fecha = parseExcelDateOnly(val);
+                    const hora = parseExcelTimeOnly(val);
+                    return { fecha, hora };
+                }
+                return { fecha: '', hora: parseExcelTimeOnly(val) };
+            }
+            const s = String(val).trim();
+            if (!s) return { fecha: '', hora: '' };
+            return {
+                fecha: parseExcelDateOnly(s),
+                hora: parseExcelTimeOnly(s)
+            };
+        }
+
+        function extractRfcFromExcel(val) {
+            if (val === null || val === undefined) return '';
+            const s = String(val).trim();
+            if (!s || s.toUpperCase() === 'SIN ASIGNAR') return '';
+            const match = s.match(/\(([^)]+)\)\s*$/);
+            if (match && match[1]) {
+                return match[1].trim().toUpperCase();
+            }
+            const upper = s.toUpperCase();
+            if (stateDocentes.some(d => d.rfc === upper)) return upper;
+            const normName = stripAccentsUpper(s);
+            const byName = stateDocentes.find(d => stripAccentsUpper(d.nombre) === normName);
+            if (byName) return byName.rfc;
+            return upper;
+        }
+
+        function getExcelRowVal(row, keys) {
+            for (const k of keys) {
+                if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') {
+                    return row[k];
+                }
+            }
+            const rowKeys = Object.keys(row);
+            for (const k of keys) {
+                const target = stripAccentsUpper(k);
+                const foundKey = rowKeys.find(rk => stripAccentsUpper(rk) === target);
+                if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null && String(row[foundKey]).trim() !== '') {
+                    return row[foundKey];
+                }
+            }
+            return '';
+        }
+
         function exportarExcelSAES() {
-            let dataExport = stateMaterias.map((m, i) => ({
+            const isRestricted = currentUser && currentUser.carrera !== 'TODAS';
+            const listToExport = isRestricted
+                ? stateMaterias.filter(m => stripAccentsUpper(m.jefatura) === stripAccentsUpper(currentUser.carrera))
+                : stateMaterias;
+
+            let dataExport = listToExport.map((m, i) => ({
                 "Jefatura/Carrera": m.jefatura || "",
                 "Plan de Estudios": m.plan || "",
                 "Clave": m.clave || "",
@@ -1219,7 +1553,10 @@ function doLogin() {
             const ws = XLSX.utils.json_to_sheet(dataExport);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, "Programacion_ETS");
-            XLSX.writeFile(wb, "Programacion_ETS_SAES_Exportado.xlsx");
+            const fileName = isRestricted
+                ? `Programacion_ETS_SAES_${getJefaturaDocId(currentUser.carrera)}.xlsx`
+                : "Programacion_ETS_SAES_Exportado.xlsx";
+            XLSX.writeFile(wb, fileName);
         }
 
         document.getElementById('excel-input').addEventListener('change', (e) => {
@@ -1233,38 +1570,165 @@ function doLogin() {
                     const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
                     const rows = XLSX.utils.sheet_to_json(firstSheet);
 
-                                        stateMaterias = rows.map((r, idx) => ({
-                        id: idx + 1,
-                        periodo: String(r['PERIODO_ETS'] || ''),
-                        tipo: String(r['Tipo_ETS'] || 'ORDINARIO/FUERA DE CALENDARIO'),
-                        claveCarrera: String(r['Clave Carrera'] || ''),
-                        jefatura: String(r['Carrera'] || r['Jefatura'] || ''),
-                        plan: String(r['Plan_estud'] || ''),
-                        cveEsp: String(r['Cve_especialidad'] || '0'),
-                        esp: String(r['Especialidad'] || 'SIN ESPECIALIDAD'),
-                        noPeriodo: String(r['No_periodo'] !== undefined ? r['No_periodo'] : (r['SEM/NIV'] !== undefined ? r['SEM/NIV'] : '1')),
-                        numMateria: String(r['Num_materia'] || ''),
-                        clave: String(r['Materia'] || ''),
-                        descripcion: String(r['Descripcion'] || ''),
-                        turno: String(r['TURNO'] || ''),
-                        fecha: String(r['Fecha AAAA-MM-DD'] || ''),
-                        hora: String(r['Hora 24 hrs'] || ''),
-                        rfc: String(r['RFC de profesor (opcional)'] || ''),
-                        reprobados: Number(r['# Reprobados de 4 Periodos Esc. anteriores'] || 1)
-                    }));
+                    if (!rows || rows.length === 0) {
+                        alert("El archivo Excel no contiene filas para procesar.");
+                        e.target.value = '';
+                        return;
+                    }
 
-                    saveData();
-                    poblarSelectsFiltro();
-                    aplicarFiltros();
-                    alert("¡Plantilla cargada correctamente (" + stateMaterias.length + " materias)!");
+                    // Mapa de respaldo para conservar metadatos internos al reimportar desde Exportar Excel SAES
+                    const existingExactMap = {};
+                    const existingLooseMap = {};
+                    stateMaterias.forEach(m => {
+                        const jKey = stripAccentsUpper(m.jefatura);
+                        const pKey = String(m.plan || '').trim();
+                        const cKey = stripAccentsUpper(m.clave);
+                        if (jKey && cKey) {
+                            existingExactMap[`${jKey}|${pKey}|${cKey}`] = m;
+                            if (!existingLooseMap[`${jKey}|${cKey}`]) {
+                                existingLooseMap[`${jKey}|${cKey}`] = m;
+                            }
+                        }
+                    });
+
+                    const baseId = Date.now();
+                    const parsedRows = rows.map((r, idx) => {
+                        const rawJef = getExcelRowVal(r, ['Carrera', 'Jefatura', 'Jefatura/Carrera']);
+                        const normJef = normalizeJefaturaName(rawJef);
+                        const planVal = String(getExcelRowVal(r, ['Plan_estud', 'Plan de Estudios', 'Plan']) || '').trim();
+                        const claveVal = String(getExcelRowVal(r, ['Materia', 'Clave', 'Clave Cve']) || '').trim();
+
+                        const lookupJef = stripAccentsUpper(normJef || (currentUser && currentUser.carrera !== 'TODAS' ? currentUser.carrera : ''));
+                        const prev = existingExactMap[`${lookupJef}|${planVal}|${stripAccentsUpper(claveVal)}`]
+                                  || existingLooseMap[`${lookupJef}|${stripAccentsUpper(claveVal)}`]
+                                  || null;
+
+                        // Horario 1: soporta columnas separadas (SAES) y combinada (H.1)
+                        let fecha1 = parseExcelDateOnly(getExcelRowVal(r, ['Fecha AAAA-MM-DD', 'Fecha 1', 'Fecha']));
+                        let hora1 = parseExcelTimeOnly(getExcelRowVal(r, ['Hora 24 hrs', 'Hora 1', 'Hora']));
+                        const h1Raw = getExcelRowVal(r, ['H.1', 'H1', 'Horario 1']);
+                        if ((!fecha1 || !hora1) && h1Raw !== '') {
+                            const h1 = parseExcelDateTimeCombined(h1Raw);
+                            if (!fecha1) fecha1 = h1.fecha;
+                            if (!hora1) hora1 = h1.hora;
+                        }
+                        const rfc1 = extractRfcFromExcel(getExcelRowVal(r, ['RFC de profesor (opcional)', 'Profesor /rfc', 'Profesor / RFC', 'Profesor / RFC 1', 'RFC 1', 'RFC']));
+
+                        // Horario 2: soporta columnas separadas y combinada (H.2)
+                        let fecha2 = parseExcelDateOnly(getExcelRowVal(r, ['Fecha2 AAAA-MM-DD', 'Fecha 2']));
+                        let hora2 = parseExcelTimeOnly(getExcelRowVal(r, ['Hora2 24 hrs', 'Hora 2']));
+                        const h2Raw = getExcelRowVal(r, ['H.2', 'H2', 'Horario 2']);
+                        if ((!fecha2 || !hora2) && h2Raw !== '') {
+                            const h2 = parseExcelDateTimeCombined(h2Raw);
+                            if (!fecha2) fecha2 = h2.fecha;
+                            if (!hora2) hora2 = h2.hora;
+                        }
+                        const rfc2 = extractRfcFromExcel(getExcelRowVal(r, ['RFC2 de profesor (opcional)', 'Profesor / RFC 2', 'Profesor /rfc 2', 'RFC 2']));
+
+                        const noPeriodoVal = getExcelRowVal(r, ['No_periodo', 'SEM/NIV', 'Sem', 'Semestre']);
+                        const descVal = getExcelRowVal(r, ['Descripcion', 'Descripción/Unidad de Aprendizaje', 'Unidad de Aprendizaje']);
+
+                        return {
+                            id: prev ? prev.id : (baseId + idx),
+                            periodo: String(getExcelRowVal(r, ['PERIODO_ETS']) || (prev ? prev.periodo : '')),
+                            tipo: String(getExcelRowVal(r, ['Tipo_ETS']) || (prev ? prev.tipo : 'ORDINARIO/FUERA DE CALENDARIO')),
+                            claveCarrera: String(getExcelRowVal(r, ['Clave Carrera']) || (prev ? prev.claveCarrera : '')),
+                            jefatura: normJef,
+                            plan: planVal || (prev ? prev.plan : ''),
+                            cveEsp: String(getExcelRowVal(r, ['Cve_especialidad']) || (prev ? prev.cveEsp : '0')),
+                            esp: String(getExcelRowVal(r, ['Especialidad']) || (prev ? prev.esp : 'SIN ESPECIALIDAD')),
+                            noPeriodo: String(noPeriodoVal !== '' ? noPeriodoVal : (prev ? prev.noPeriodo : '1')),
+                            numMateria: String(getExcelRowVal(r, ['Num_materia']) || (prev ? prev.numMateria : '')),
+                            clave: claveVal || (prev ? prev.clave : ''),
+                            descripcion: String(descVal || (prev ? prev.descripcion : '')),
+                            turno: String(getExcelRowVal(r, ['TURNO']) || (prev ? prev.turno : '')),
+                            fecha: fecha1,
+                            hora: hora1,
+                            rfc: rfc1,
+                            fecha2: fecha2,
+                            hora2: hora2,
+                            rfc2: rfc2,
+                            reprobados: Number(getExcelRowVal(r, ['# Reprobados de 4 Periodos Esc. anteriores']) || (prev ? prev.reprobados : 1))
+                        };
+                    });
+
+                    const isRestricted = currentUser && currentUser.carrera !== 'TODAS';
+
+                    if (isRestricted) {
+                        const myJef = normalizeJefaturaName(currentUser.carrera);
+                        let ignoredCount = 0;
+                        const myRows = [];
+
+                        parsedRows.forEach(item => {
+                            if (!item.jefatura) {
+                                item.jefatura = myJef;
+                                myRows.push(item);
+                            } else if (stripAccentsUpper(item.jefatura) === stripAccentsUpper(myJef)) {
+                                item.jefatura = myJef;
+                                myRows.push(item);
+                            } else {
+                                ignoredCount++;
+                            }
+                        });
+
+                        if (myRows.length === 0) {
+                            alert("El archivo no contiene materias correspondientes a su jefatura (" + myJef + "). No se modificó ningún registro.");
+                            e.target.value = '';
+                            return;
+                        }
+
+                        // Conservar intactas todas las materias de las demás jefaturas y reemplazar únicamente la propia
+                        const otherMaterias = stateMaterias.filter(m => stripAccentsUpper(m.jefatura) !== stripAccentsUpper(myJef));
+                        stateMaterias = otherMaterias.concat(myRows);
+
+                        saveData([myJef], false);
+                        poblarSelectsFiltro();
+                        aplicarFiltros();
+                        if (typeof registrarCambio === 'function') {
+                            registrarCambio(myRows[0].id, 'CARGA_EXCEL', myJef, myRows.length + ' materias actualizadas');
+                        }
+                        alert("¡Plantilla de " + myJef + " cargada correctamente (" + myRows.length + " materias)!\n" +
+                              (ignoredCount > 0 ? ("Se ignoraron " + ignoredCount + " filas de otras jefaturas para proteger sus datos.") : "Los registros de las demás jefaturas permanecen intactos."));
+                    } else {
+                        // Usuario global (admin / SSEIS / SUB_ACA / JDGE): fusiona únicamente las jefaturas incluidas en el archivo
+                        const validRows = parsedRows.filter(item => item.jefatura);
+                        if (validRows.length === 0) {
+                            alert("No se detectó la columna Carrera/Jefatura en el archivo Excel.");
+                            e.target.value = '';
+                            return;
+                        }
+                        const uploadedJefs = Array.from(new Set(validRows.map(item => item.jefatura)));
+                        const uploadedNormSet = new Set(uploadedJefs.map(j => stripAccentsUpper(j)));
+
+                        const keptMaterias = stateMaterias.filter(m => !uploadedNormSet.has(stripAccentsUpper(m.jefatura)));
+                        stateMaterias = keptMaterias.concat(validRows);
+
+                        saveData(uploadedJefs, false);
+                        poblarSelectsFiltro();
+                        aplicarFiltros();
+                        alert("¡Plantilla cargada correctamente!\nMaterias actualizadas: " + validRows.length + "\nJefaturas actualizadas: " + uploadedJefs.join(", ") + "\n(Las demás jefaturas no incluidas en el archivo se conservaron intactas).");
+                    }
                 } catch(err) {
                     alert("Error al procesar el archivo Excel: " + err.message);
+                } finally {
+                    e.target.value = '';
                 }
             };
             reader.readAsArrayBuffer(file);
         });
 
-        function openMateriaModal() { document.getElementById('modal-materia').classList.remove('hidden'); }
+        function openMateriaModal() {
+            const selCar = document.getElementById('new-mat-carrera');
+            if (selCar) {
+                if (currentUser && currentUser.carrera !== 'TODAS') {
+                    selCar.value = normalizeJefaturaName(currentUser.carrera);
+                    selCar.disabled = true;
+                } else {
+                    selCar.disabled = false;
+                }
+            }
+            document.getElementById('modal-materia').classList.remove('hidden');
+        }
         function closeMateriaModal() { document.getElementById('modal-materia').classList.add('hidden'); }
 
         function agregarMateriaManual() {
@@ -1299,7 +1763,7 @@ function doLogin() {
             };
 
             stateMaterias.push(nueva);
-            saveData();
+            saveData([car], false);
             poblarSelectsFiltro();
             aplicarFiltros();
             closeMateriaModal();
@@ -1346,7 +1810,7 @@ function doLogin() {
                 return;
             }
             stateDocentes.push({rfc, nombre});
-            saveData();
+            saveData(false, true);
             renderDatalistDocentes();
             actualizarContadorDocentes();
             renderDocentesModalTable();
@@ -1357,16 +1821,20 @@ function doLogin() {
 
         function eliminarDocente(rfc) {
             stateDocentes = stateDocentes.filter(d => d.rfc !== rfc);
-            saveData();
+            saveData(false, true);
             renderDatalistDocentes();
             actualizarContadorDocentes();
             renderDocentesModalTable();
         }
 
         function restablecerDocentesOficiales() {
+            if (!isAdminUser()) {
+                alert("Acción restringida únicamente al Administrador General.");
+                return;
+            }
             if (!confirm("¿Desea restablecer el catálogo de docentes? Esto actualizará los datos en la nube para todos los usuarios.")) return;
             stateDocentes = JSON.parse(JSON.stringify(DOCENTES_OFICIALES));
-            saveData();
+            saveData(false, true);
             renderDatalistDocentes();
             actualizarContadorDocentes();
             renderDocentesModalTable();
@@ -1597,7 +2065,7 @@ function doLogin() {
 
             <div class="p-3 bg-slate-100 border-b border-slate-200 flex justify-between items-center">
                 <span class="text-xs font-semibold text-slate-700">Total de eventos registrados: <span id="audit-count" class="font-bold">0</span></span>
-                <button onclick="limpiarAuditoria()" class="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded transition shadow-sm flex items-center gap-1.5">
+                <button id="btn-limpiar-auditoria" onclick="limpiarAuditoria()" class="hidden text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded transition shadow-sm flex items-center gap-1.5">
                     <i class="fa-solid fa-trash"></i>
                     <span>Vaciar Historial</span>
                 </button>
@@ -1691,6 +2159,10 @@ function doLogin() {
         }
 
         function limpiarAuditoria() {
+            if (!isAdminUser()) {
+                alert("Acción restringida únicamente al Administrador General.");
+                return;
+            }
             if (confirm("¿Está seguro de vaciar el historial de cambios?")) {
                 stateAuditoria = [];
                 localStorage.removeItem('ets_auditoria');
