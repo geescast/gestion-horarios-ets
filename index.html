@@ -1706,7 +1706,7 @@ function doLogin() {
                         return;
                     }
 
-                    // Mapa de respaldo para conservar metadatos internos al reimportar desde Exportar Excel SAES
+                    // Mapa de respaldo para fusionar sin borrar capturas previas de horarios y docentes
                     const existingExactMap = {};
                     const existingLooseMap = {};
                     stateMaterias.forEach(m => {
@@ -1714,24 +1714,58 @@ function doLogin() {
                         const pKey = String(m.plan || '').trim();
                         const cKey = stripAccentsUpper(m.clave);
                         if (jKey && cKey) {
-                            existingExactMap[`${jKey}|${pKey}|${cKey}`] = m;
-                            if (!existingLooseMap[`${jKey}|${cKey}`]) {
-                                existingLooseMap[`${jKey}|${cKey}`] = m;
-                            }
+                            const exactKey = `${jKey}|${pKey}|${cKey}`;
+                            if (!existingExactMap[exactKey]) existingExactMap[exactKey] = [];
+                            existingExactMap[exactKey].push(m);
+                            const looseKey = `${jKey}|${cKey}`;
+                            if (!existingLooseMap[looseKey]) existingLooseMap[looseKey] = [];
+                            existingLooseMap[looseKey].push(m);
                         }
                     });
 
+                    const usedPrevIds = new Set();
+                    const isRestricted = currentUser && currentUser.carrera !== 'TODAS';
+                    const myJef = isRestricted ? normalizeJefaturaName(currentUser.carrera) : '';
+
+                    let nuevasCount = 0;
+                    let preservadasCount = 0;
+                    let actualizadasCount = 0;
+                    let ignoredCount = 0;
+
                     const baseId = Date.now();
-                    const parsedRows = rows.map((r, idx) => {
+                    const mergedById = new Map();
+                    stateMaterias.forEach(m => mergedById.set(m.id, m));
+
+                    const affectedJefsSet = new Set();
+
+                    rows.forEach((r, idx) => {
                         const rawJef = getExcelRowVal(r, ['Carrera', 'Jefatura', 'Jefatura/Carrera']);
-                        const normJef = normalizeJefaturaName(rawJef);
+                        let normJef = normalizeJefaturaName(rawJef);
+
+                        if (isRestricted) {
+                            if (!normJef) {
+                                normJef = myJef;
+                            } else if (stripAccentsUpper(normJef) !== stripAccentsUpper(myJef)) {
+                                ignoredCount++;
+                                return;
+                            } else {
+                                normJef = myJef;
+                            }
+                        } else if (!normJef) {
+                            return;
+                        }
+
                         const planVal = String(getExcelRowVal(r, ['Plan_estud', 'Plan de Estudios', 'Plan']) || '').trim();
                         const claveVal = String(getExcelRowVal(r, ['Materia', 'Clave', 'Clave Cve']) || '').trim();
+                        const lookupJef = stripAccentsUpper(normJef);
 
-                        const lookupJef = stripAccentsUpper(normJef || (currentUser && currentUser.carrera !== 'TODAS' ? currentUser.carrera : ''));
-                        const prev = existingExactMap[`${lookupJef}|${planVal}|${stripAccentsUpper(claveVal)}`]
-                                  || existingLooseMap[`${lookupJef}|${stripAccentsUpper(claveVal)}`]
+                        const exactCandidates = existingExactMap[`${lookupJef}|${planVal}|${stripAccentsUpper(claveVal)}`] || [];
+                        const looseCandidates = existingLooseMap[`${lookupJef}|${stripAccentsUpper(claveVal)}`] || [];
+                        const prev = exactCandidates.find(c => !usedPrevIds.has(c.id))
+                                  || looseCandidates.find(c => !usedPrevIds.has(c.id))
                                   || null;
+
+                        if (prev) usedPrevIds.add(prev.id);
 
                         // Horario 1: soporta columnas separadas (SAES) y combinada (H.1)
                         let fecha1 = parseExcelDateOnly(getExcelRowVal(r, ['Fecha AAAA-MM-DD', 'Fecha 1', 'Fecha']));
@@ -1742,7 +1776,7 @@ function doLogin() {
                             if (!fecha1) fecha1 = h1.fecha;
                             if (!hora1) hora1 = h1.hora;
                         }
-                        const rfc1 = extractRfcFromExcel(getExcelRowVal(r, ['RFC de profesor (opcional)', 'Profesor /rfc', 'Profesor / RFC', 'Profesor / RFC 1', 'RFC 1', 'RFC']));
+                        let rfc1 = extractRfcFromExcel(getExcelRowVal(r, ['RFC de profesor (opcional)', 'Profesor /rfc', 'Profesor / RFC', 'Profesor / RFC 1', 'RFC 1', 'RFC']));
 
                         // Horario 2: soporta columnas separadas y combinada (H.2)
                         let fecha2 = parseExcelDateOnly(getExcelRowVal(r, ['Fecha2 AAAA-MM-DD', 'Fecha 2']));
@@ -1753,12 +1787,36 @@ function doLogin() {
                             if (!fecha2) fecha2 = h2.fecha;
                             if (!hora2) hora2 = h2.hora;
                         }
-                        const rfc2 = extractRfcFromExcel(getExcelRowVal(r, ['RFC2 de profesor (opcional)', 'Profesor / RFC 2', 'Profesor /rfc 2', 'RFC 2']));
+                        let rfc2 = extractRfcFromExcel(getExcelRowVal(r, ['RFC2 de profesor (opcional)', 'Profesor / RFC 2', 'Profesor /rfc 2', 'RFC 2']));
+
+                        const prevHasSchedule = prev && (
+                            prev.fecha || prev.hora || (prev.rfc && prev.rfc !== 'SIN ASIGNAR') ||
+                            prev.fecha2 || prev.hora2 || (prev.rfc2 && prev.rfc2 !== 'SIN ASIGNAR')
+                        );
+                        const excelHasSchedule = Boolean(fecha1 || hora1 || rfc1 || fecha2 || hora2 || rfc2);
+
+                        // Conservar horarios/docentes ya capturados si en el Excel vienen vacíos
+                        if (prev) {
+                            if (!fecha1 && prev.fecha) fecha1 = prev.fecha;
+                            if (!hora1 && prev.hora) hora1 = prev.hora;
+                            if (!rfc1 && prev.rfc && prev.rfc !== 'SIN ASIGNAR') rfc1 = prev.rfc;
+                            if (!fecha2 && prev.fecha2) fecha2 = prev.fecha2;
+                            if (!hora2 && prev.hora2) hora2 = prev.hora2;
+                            if (!rfc2 && prev.rfc2 && prev.rfc2 !== 'SIN ASIGNAR') rfc2 = prev.rfc2;
+
+                            if (prevHasSchedule && !excelHasSchedule) {
+                                preservadasCount++;
+                            } else if (excelHasSchedule) {
+                                actualizadasCount++;
+                            }
+                        } else {
+                            nuevasCount++;
+                        }
 
                         const noPeriodoVal = getExcelRowVal(r, ['No_periodo', 'SEM/NIV', 'Sem', 'Semestre']);
                         const descVal = getExcelRowVal(r, ['Descripcion', 'Descripción/Unidad de Aprendizaje', 'Unidad de Aprendizaje']);
 
-                        return {
+                        const mergedItem = {
                             id: prev ? prev.id : (baseId + idx),
                             periodo: String(getExcelRowVal(r, ['PERIODO_ETS']) || (prev ? prev.periodo : '')),
                             tipo: String(getExcelRowVal(r, ['Tipo_ETS']) || (prev ? prev.tipo : 'ORDINARIO/FUERA DE CALENDARIO')),
@@ -1780,64 +1838,48 @@ function doLogin() {
                             rfc2: rfc2,
                             reprobados: Number(getExcelRowVal(r, ['# Reprobados de 4 Periodos Esc. anteriores']) || (prev ? prev.reprobados : 1))
                         };
+
+                        mergedById.set(mergedItem.id, mergedItem);
+                        affectedJefsSet.add(normJef);
                     });
 
-                    const isRestricted = currentUser && currentUser.carrera !== 'TODAS';
-
-                    if (isRestricted) {
-                        const myJef = normalizeJefaturaName(currentUser.carrera);
-                        let ignoredCount = 0;
-                        const myRows = [];
-
-                        parsedRows.forEach(item => {
-                            if (!item.jefatura) {
-                                item.jefatura = myJef;
-                                myRows.push(item);
-                            } else if (stripAccentsUpper(item.jefatura) === stripAccentsUpper(myJef)) {
-                                item.jefatura = myJef;
-                                myRows.push(item);
-                            } else {
-                                ignoredCount++;
-                            }
-                        });
-
-                        if (myRows.length === 0) {
+                    const affectedJefs = Array.from(affectedJefsSet);
+                    if (affectedJefs.length === 0) {
+                        if (isRestricted) {
                             alert("El archivo no contiene materias correspondientes a su jefatura (" + myJef + "). No se modificó ningún registro.");
-                            e.target.value = '';
-                            return;
-                        }
-
-                        // Conservar intactas todas las materias de las demás jefaturas y reemplazar únicamente la propia
-                        const otherMaterias = stateMaterias.filter(m => stripAccentsUpper(m.jefatura) !== stripAccentsUpper(myJef));
-                        stateMaterias = otherMaterias.concat(myRows);
-
-                        saveData([myJef], false);
-                        poblarSelectsFiltro();
-                        aplicarFiltros();
-                        if (typeof registrarCambio === 'function') {
-                            registrarCambio(myRows[0].id, 'CARGA_EXCEL', myJef, myRows.length + ' materias actualizadas');
-                        }
-                        alert("¡Plantilla de " + myJef + " cargada correctamente (" + myRows.length + " materias)!\n" +
-                              (ignoredCount > 0 ? ("Se ignoraron " + ignoredCount + " filas de otras jefaturas para proteger sus datos.") : "Los registros de las demás jefaturas permanecen intactos."));
-                    } else {
-                        // Usuario global (admin / SSEIS / SUB_ACA / JDGE): fusiona únicamente las jefaturas incluidas en el archivo
-                        const validRows = parsedRows.filter(item => item.jefatura);
-                        if (validRows.length === 0) {
+                        } else {
                             alert("No se detectó la columna Carrera/Jefatura en el archivo Excel.");
-                            e.target.value = '';
-                            return;
                         }
-                        const uploadedJefs = Array.from(new Set(validRows.map(item => item.jefatura)));
-                        const uploadedNormSet = new Set(uploadedJefs.map(j => stripAccentsUpper(j)));
-
-                        const keptMaterias = stateMaterias.filter(m => !uploadedNormSet.has(stripAccentsUpper(m.jefatura)));
-                        stateMaterias = keptMaterias.concat(validRows);
-
-                        saveData(uploadedJefs, false);
-                        poblarSelectsFiltro();
-                        aplicarFiltros();
-                        alert("¡Plantilla cargada correctamente!\nMaterias actualizadas: " + validRows.length + "\nJefaturas actualizadas: " + uploadedJefs.join(", ") + "\n(Las demás jefaturas no incluidas en el archivo se conservaron intactas).");
+                        e.target.value = '';
+                        return;
                     }
+
+                    stateMaterias = Array.from(mergedById.values());
+                    saveData(affectedJefs, false);
+                    poblarSelectsFiltro();
+                    aplicarFiltros();
+
+                    if (typeof registrarCambio === 'function') {
+                        const firstId = stateMaterias.length > 0 ? stateMaterias[0].id : 0;
+                        registrarCambio(firstId, 'CARGA_EXCEL', affectedJefs.join(', '), `Nuevas: ${nuevasCount}, Actualizadas: ${actualizadasCount}, Capturas preservadas: ${preservadasCount}`);
+                    }
+
+                    let msg = isRestricted
+                        ? `¡Plantilla de ${myJef} fusionada correctamente!
+`
+                        : `¡Plantilla fusionada correctamente!
+Jefaturas procesadas: ${affectedJefs.join(', ')}
+`;
+                    msg += `• Materias nuevas agregadas: ${nuevasCount}
+`;
+                    msg += `• Horarios/docentes actualizados desde Excel: ${actualizadasCount}
+`;
+                    msg += `• Materias con capturas previas protegidas (no se borraron): ${preservadasCount}`;
+                    if (isRestricted && ignoredCount > 0) {
+                        msg += `
+• Filas de otras jefaturas ignoradas: ${ignoredCount}`;
+                    }
+                    alert(msg);
                 } catch(err) {
                     alert("Error al procesar el archivo Excel: " + err.message);
                 } finally {
